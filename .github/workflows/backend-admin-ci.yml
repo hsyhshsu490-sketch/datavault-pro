@@ -1,0 +1,47 @@
+name: Backend API & Admin Web CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.24.0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck & build Backend API
+        run: |
+          pnpm --filter datavault-pro-backend typecheck
+          pnpm --filter datavault-pro-backend build
+
+      - name: Run Backend API + SQLite integration tests
+        run: pnpm --filter datavault-pro-backend test
+
+      - name: Build Admin Web Console
+        run: pnpm --filter datavault-pro-admin-web build
+
+      - name: Upload Admin Web build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-web-dist
+          path: admin-web/dist

@@ -1,0 +1,6 @@
+packages:
+  - backend
+  - admin-web
+
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,30 @@
+# Node / pnpm
+node_modules/
+dist/
+.pnpm-store/
+*.log
+.env
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/.idea/
+android/build/
+android/app/build/
+android/captures/
+android/.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.iml
+
+# OS / Misc
+.DS_Store
+Thumbs.db
+
+*.tsbuildinfo

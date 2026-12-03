@@ -1,0 +1,89 @@
+name: Android APK Build & Release
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Run Kotlin unit tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Generate signing keystore for Release APK
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/datavault-release.jks" \
+            -alias datavault \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass datavault123 \
+            -keypass datavault123 \
+            -dname "CN=DataVault Pro, OU=Mobile, O=DataVault, L=Bengaluru, S=KA, C=IN"
+
+      - name: Build Signed Release APK
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/datavault-release.jks
+          ANDROID_KEYSTORE_PASS: datavault123
+          ANDROID_KEY_ALIAS: datavault
+          ANDROID_KEY_PASS: datavault123
+        run: gradle assembleRelease --stacktrace
+
+      - name: Prepare APK outputs
+        run: |
+          mkdir -p "$RUNNER_TEMP/apks"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/apks/DataVaultPro-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apks/DataVaultPro-release.apk"
+          ls -lh "$RUNNER_TEMP/apks"
+
+      - name: Upload Debug & Release APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: DataVaultPro-APKs
+          path: ${{ runner.temp }}/apks/*.apk
+
+      - name: Publish APKs to GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP/apks/DataVaultPro-debug.apk" "$RUNNER_TEMP/apks/DataVaultPro-release.apk" --clobber
+          else
+            gh release create "$TAG" "$RUNNER_TEMP/apks/DataVaultPro-debug.apk" "$RUNNER_TEMP/apks/DataVaultPro-release.apk" \
+              --title "DataVault Pro v1.0.0" \
+              --notes "Native Kotlin Jetpack Compose APK builds (Debug & Signed Release) generated automatically via GitHub Actions."
+          fi
