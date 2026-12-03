@@ -2,7 +2,7 @@ export interface AppConfig {
   port: number;
   dbPath: string;
   adminSecret: string;
-  payoutGatewayMode: 'sandbox' | 'razorpayx' | 'cashfree';
+  payoutGatewayMode: 'manual' | 'razorpayx' | 'cashfree';
   razorpayxKeyId: string;
   razorpayxKeySecret: string;
   razorpayxAccountNumber: string;
@@ -16,7 +16,7 @@ export interface AppConfig {
 export function loadConfig(): AppConfig {
   const mode = process.env.PAYOUT_GATEWAY_MODE;
   const payoutGatewayMode =
-    mode === 'razorpayx' || mode === 'cashfree' ? mode : 'sandbox';
+    mode === 'razorpayx' || mode === 'cashfree' ? mode : 'manual';
 
   return {
     port: Number(process.env.PORT ?? 4000),

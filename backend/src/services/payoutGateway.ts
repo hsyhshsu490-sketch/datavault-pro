@@ -1,6 +1,6 @@
 import { AppConfig } from '../config.js';
 import { PayoutRail } from '../utils/financial.js';
-import { generateToken, generateUtr } from '../utils/security.js';
+import { generateToken } from '../utils/security.js';
 
 export interface GatewayPayoutRequest {
   withdrawalId: string;
@@ -10,7 +10,6 @@ export interface GatewayPayoutRequest {
   upiVpa?: string | null;
   accountNumber?: string | null;
   ifscCode?: string | null;
-  requiresManualReview: boolean;
 }
 
 export interface GatewayPayoutResult {
@@ -24,15 +23,6 @@ export class PayoutGatewayService {
   constructor(private readonly config: AppConfig) {}
 
   async initiatePayout(req: GatewayPayoutRequest): Promise<GatewayPayoutResult> {
-    if (req.requiresManualReview) {
-      return {
-        provider: `${this.config.payoutGatewayMode}-review`,
-        gatewayPayoutId: generateToken('pout_q'),
-        status: 'pending',
-        utrNumber: null,
-      };
-    }
-
     if (
       this.config.payoutGatewayMode === 'razorpayx' &&
       this.config.razorpayxKeyId &&
@@ -50,13 +40,12 @@ export class PayoutGatewayService {
       return this.dispatchCashfree(req);
     }
 
-    // Deterministic instant sandbox settlement for verified UPI/IMPS, processing for NEFT
-    const status = req.rail === 'NEFT' ? 'processing' : 'settled';
+    // No live gateway credentials configured: queue for real Web Admin payout & UTR entry
     return {
-      provider: 'razorpayx-sandbox',
-      gatewayPayoutId: generateToken('pout_rzp'),
-      status,
-      utrNumber: status === 'settled' ? generateUtr(req.rail) : null,
+      provider: 'manual-admin-queue',
+      gatewayPayoutId: generateToken('req'),
+      status: 'pending',
+      utrNumber: null,
     };
   }
 

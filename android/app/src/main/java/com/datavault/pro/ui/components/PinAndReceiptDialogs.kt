@@ -93,12 +93,6 @@ fun PinConfirmationDialog(
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 4.dp)
                 )
-                Text(
-                    text = "Default Demo PIN: 1234",
-                    color = VaultColors.Cyan,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
 
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {

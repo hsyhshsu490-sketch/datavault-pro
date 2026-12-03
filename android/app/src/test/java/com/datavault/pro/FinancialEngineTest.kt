@@ -1,7 +1,6 @@
 package com.datavault.pro
 
 import com.datavault.pro.data.FinancialEngine
-import com.datavault.pro.data.IndianBanksDirectory
 import com.datavault.pro.model.KycStatus
 import com.datavault.pro.model.NetworkMode
 import com.datavault.pro.model.PayoutRail
@@ -16,29 +15,25 @@ import org.junit.Test
 class FinancialEngineTest {
 
     @Test
-    fun `validates Indian UPI VPA and detects payment app`() {
+    fun `validates Indian UPI VPA and detects NPCI handle`() {
         assertTrue(FinancialEngine.isValidUpiVpa("rahul.verma@okicici"))
         assertTrue(FinancialEngine.isValidUpiVpa("9876543210@ybl"))
         assertFalse(FinancialEngine.isValidUpiVpa("invalid-upi"))
 
-        val res = FinancialEngine.verifyUpiLocal("rahul@ybl", "Rahul")
+        val res = FinancialEngine.detectUpiHandle("rahul@ybl")
         assertNotNull(res)
         assertEquals("PhonePe", res?.providerApp)
         assertEquals("Yes Bank", res?.sponsorBank)
     }
 
     @Test
-    fun `validates IFSC code and resolves bank metadata offline`() {
+    fun `validates IFSC, PAN and Aadhaar syntax`() {
         assertTrue(FinancialEngine.isValidIfsc("HDFC0000240"))
         assertFalse(FinancialEngine.isValidIfsc("INVALID123"))
-
-        val hdfc = IndianBanksDirectory.lookupOffline("HDFC0000240")
-        assertNotNull(hdfc)
-        assertEquals("HDFC Bank", hdfc?.bank)
-
-        val sbi = IndianBanksDirectory.lookupOffline("SBIN0001234")
-        assertNotNull(sbi)
-        assertEquals("State Bank of India", sbi?.bank)
+        assertTrue(FinancialEngine.isValidPan("ABCDE1234F"))
+        assertFalse(FinancialEngine.isValidPan("12345ABCDE"))
+        assertTrue(FinancialEngine.isValidAadhaar("123456789012"))
+        assertFalse(FinancialEngine.isValidAadhaar("12345"))
     }
 
     @Test
@@ -47,10 +42,9 @@ class FinancialEngineTest {
         val earned = FinancialEngine.calculateBandwidthEarned(
             mbShared = 512.0,
             networkMode = NetworkMode.CELLULAR_5G,
-            totalGbSold = 34.6, // Gold (1.30x)
+            totalGbSold = 34.6,
             rates = rates
         )
-        // 18 * 1.35 * 1.30 = 31.59 / GB -> 0.5 GB = 15.80
         assertEquals(15.80, earned, 0.01)
     }
 
@@ -65,7 +59,6 @@ class FinancialEngineTest {
             kycStatus = KycStatus.VERIFIED,
             rates = rates
         )
-        // Gold waives IMPS fee -> 0; taxable portion above 10,000 is 1,500 -> 10% = 150 TDS
         assertEquals(0.0, goldImps.platformFee, 0.01)
         assertEquals(150.0, goldImps.tdsAmount, 0.01)
         assertEquals(1850.0, goldImps.netAmount, 0.01)

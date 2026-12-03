@@ -33,7 +33,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.datavault.pro.ui.components.StatusPill
 import com.datavault.pro.ui.components.TransactionReceiptDialog
-import com.datavault.pro.ui.screens.AccountAndAdminScreen
+import com.datavault.pro.ui.screens.AccountScreen
+import com.datavault.pro.ui.screens.AuthScreen
 import com.datavault.pro.ui.screens.DashboardScreen
 import com.datavault.pro.ui.screens.EarnPlusScreen
 import com.datavault.pro.ui.screens.WalletScreen
@@ -69,6 +70,23 @@ fun DataVaultApp(vm: MainViewModel = viewModel()) {
         )
     }
 
+    if (!uiState.isAuthenticated) {
+        Scaffold(
+            containerColor = VaultColors.ObsidianBg,
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { innerPadding ->
+            Box(modifier = Modifier.padding(innerPadding)) {
+                AuthScreen(
+                    uiState = uiState,
+                    onTestServer = vm::testServerConnection,
+                    onLogin = vm::login,
+                    onRegister = vm::register
+                )
+            }
+        }
+        return
+    }
+
     Scaffold(
         containerColor = VaultColors.ObsidianBg,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -88,9 +106,9 @@ fun DataVaultApp(vm: MainViewModel = viewModel()) {
                 actions = {
                     Box(modifier = Modifier.padding(end = 12.dp)) {
                         StatusPill(
-                            text = if (uiState.isAdminMode) "ADMIN" else "₹${"%.0f".format(uiState.appState.user.balanceInr)}",
-                            color = if (uiState.isAdminMode) VaultColors.Violet else VaultColors.Emerald,
-                            showDot = uiState.appState.nodeConfig.isSellingActive
+                            text = "₹${"%.2f".format(uiState.user.balanceInr)}",
+                            color = VaultColors.Emerald,
+                            showDot = uiState.nodeConfig.isSellingActive
                         )
                     }
                 }
@@ -142,17 +160,16 @@ fun DataVaultApp(vm: MainViewModel = viewModel()) {
                     onExecuteWithdraw = vm::executeWithdrawal,
                     onOpenReceipt = vm::openReceipt
                 )
-                AppTab.ACCOUNT -> AccountAndAdminScreen(
+                AppTab.ACCOUNT -> AccountScreen(
                     uiState = uiState,
                     onSubmitKyc = vm::submitKyc,
                     onChangePin = vm::changePin,
-                    onSyncServer = { url -> vm.tryConnectBackend(url, silent = false) },
-                    onToggleAdmin = vm::toggleAdminMode,
-                    onAdminApprove = vm::adminApproveWithdrawal,
-                    onAdminReject = vm::adminRejectWithdrawal,
-                    onAdminUpdateRates = vm::adminUpdateRates,
-                    onAdminApproveKyc = vm::adminVerifyUserKyc,
-                    onAdminResolveAlert = vm::adminResolveAlert
+                    onSyncServer = { url ->
+                        vm.updateServerUrl(url)
+                        vm.refreshAllData()
+                        vm.testServerConnection(url)
+                    },
+                    onLogout = vm::logout
                 )
             }
         }

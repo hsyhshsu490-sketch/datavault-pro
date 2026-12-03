@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.datavault.pro.data.FinancialEngine
 import com.datavault.pro.model.NetworkMode
+import com.datavault.pro.model.NodeConfig
 import com.datavault.pro.ui.components.LiveThroughputChart
 import com.datavault.pro.ui.components.MetricMiniTile
 import com.datavault.pro.ui.components.NodePulseGauge
@@ -59,13 +60,13 @@ import com.datavault.pro.viewmodel.MainUiState
 fun DashboardScreen(
     uiState: MainUiState,
     onToggleSelling: () -> Unit,
-    onUpdateConfig: (com.datavault.pro.model.NodeConfig) -> Unit,
+    onUpdateConfig: (NodeConfig) -> Unit,
     onNavigateWallet: () -> Unit,
     onNavigateEarnPlus: () -> Unit
 ) {
-    val user = uiState.appState.user
-    val rates = uiState.appState.rates
-    val cfg = uiState.appState.nodeConfig
+    val user = uiState.user
+    val rates = uiState.rates
+    val cfg = uiState.nodeConfig
     val effectiveRate = FinancialEngine.calculateEffectiveRate(
         networkMode = uiState.telemetry.networkMode,
         tier = user.vipTier,
@@ -80,7 +81,6 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header Hero Card
         item {
             VaultGlassCard(
                 borderColor = if (cfg.isSellingActive) VaultColors.Emerald.copy(alpha = 0.55f) else VaultColors.BorderSubtle,
@@ -98,11 +98,7 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text(
-                            text = "Withdrawable Balance",
-                            color = VaultColors.TextSecondary,
-                            fontSize = 12.sp
-                        )
+                        Text("Withdrawable Balance", color = VaultColors.TextSecondary, fontSize = 12.sp)
                         Text(
                             text = "₹${"%.2f".format(user.balanceInr)}",
                             color = VaultColors.TextPrimary,
@@ -111,60 +107,33 @@ fun DashboardScreen(
                         )
                     }
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StatusPill("${user.vipTier.title} • ${user.vipTier.multiplier}x", VaultColors.Violet)
                         StatusPill(
-                            text = "${user.vipTier.title} • ${user.vipTier.multiplier}x",
-                            color = VaultColors.Violet
-                        )
-                        StatusPill(
-                            text = if (uiState.backendConnected) "Backend Live" else "Hybrid Local",
-                            color = if (uiState.backendConnected) VaultColors.Emerald else VaultColors.Cyan,
+                            text = if (uiState.sseConnected) "Real-Time Live" else "Connecting...",
+                            color = if (uiState.sseConnected) VaultColors.Emerald else VaultColors.Amber,
                             showDot = true
                         )
                     }
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    MetricMiniTile(
-                        label = "Total Sold",
-                        value = "${"%.2f".format(user.totalGbSold)} GB",
-                        accent = VaultColors.Cyan,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricMiniTile(
-                        label = "Today Shared",
-                        value = "${user.todayMbShared.toInt()} MB",
-                        accent = VaultColors.Emerald,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricMiniTile(
-                        label = "Lifetime ₹",
-                        value = "₹${user.totalEarnedInr.toInt()}",
-                        accent = VaultColors.Amber,
-                        modifier = Modifier.weight(1f)
-                    )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MetricMiniTile("Total Sold", "${"%.3f".format(user.totalGbSold)} GB", VaultColors.Cyan, Modifier.weight(1f))
+                    MetricMiniTile("Today Shared", "${"%.1f".format(user.todayMbShared)} MB", VaultColors.Emerald, Modifier.weight(1f))
+                    MetricMiniTile("Lifetime ₹", "₹${"%.2f".format(user.totalEarnedInr)}", VaultColors.Amber, Modifier.weight(1f))
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = onNavigateWallet,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VaultColors.Emerald,
-                            contentColor = VaultColors.ObsidianBg
-                        )
+                        colors = ButtonDefaults.buttonColors(containerColor = VaultColors.Emerald, contentColor = VaultColors.ObsidianBg)
                     ) {
                         Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Instant Payout", fontWeight = FontWeight.Bold)
+                        Text("Withdraw", fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
                         onClick = onNavigateEarnPlus,
@@ -174,13 +143,12 @@ fun DashboardScreen(
                     ) {
                         Icon(Icons.Rounded.Bolt, contentDescription = null, tint = VaultColors.Cyan, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Boost ${user.streakDays}d Streak", color = VaultColors.Cyan, fontWeight = FontWeight.SemiBold)
+                        Text("${user.streakDays}d Streak", color = VaultColors.Cyan, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
 
-        // Bandwidth Node Radar & Start/Stop Control
         item {
             VaultGlassCard(
                 borderColor = if (cfg.isSellingActive) VaultColors.Emerald.copy(alpha = 0.45f) else VaultColors.BorderSubtle
@@ -191,21 +159,18 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SectionTitle(
-                        title = "Bandwidth Monetizer Node",
-                        subtitle = if (cfg.isSellingActive) "Encrypted residential proxy active" else "Tap Start to sell idle MBs"
+                        title = "Live OS Traffic Meter",
+                        subtitle = if (cfg.isSellingActive) "Metering TrafficStats bytes in real time" else "Tap Start to meter & earn"
                     )
                     StatusPill(
-                        text = if (cfg.isSellingActive) "EARNING" else "IDLE",
+                        text = if (cfg.isSellingActive) "METERING" else "IDLE",
                         color = if (cfg.isSellingActive) VaultColors.Emerald else VaultColors.TextSecondary,
                         showDot = cfg.isSellingActive
                     )
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     NodePulseGauge(
                         isActive = cfg.isSellingActive && uiState.nodePauseReason == null,
                         liveMbps = uiState.liveThroughputMbps,
@@ -225,10 +190,7 @@ fun DashboardScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TelemetryChip(
                         icon = if (uiState.telemetry.networkMode == NetworkMode.WIFI) Icons.Rounded.Wifi else Icons.Rounded.CellTower,
                         label = uiState.telemetry.networkMode.label,
@@ -258,13 +220,10 @@ fun DashboardScreen(
                         contentColor = if (cfg.isSellingActive) VaultColors.TextPrimary else VaultColors.ObsidianBg
                     )
                 ) {
-                    Icon(
-                        imageVector = if (cfg.isSellingActive) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null
-                    )
+                    Icon(if (cfg.isSellingActive) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (cfg.isSellingActive) "Pause Data Selling" else "Start Selling Unused Data",
+                        text = if (cfg.isSellingActive) "Pause Data Selling" else "Start Real-Time Data Selling",
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 15.sp
                     )
@@ -272,35 +231,16 @@ fun DashboardScreen(
             }
         }
 
-        // Live Throughput Waveform + Daily Guard Controls
         item {
             VaultGlassCard {
-                SectionTitle(
-                    title = "Real-Time Throughput Stream",
-                    subtitle = "Live MB/s waveform & daily safety guard"
-                )
+                SectionTitle("Real-Time Throughput Stream", "Live device MB/s & daily cap guard")
                 Spacer(Modifier.height(8.dp))
-                LiveThroughputChart(
-                    points = uiState.throughputHistory,
-                    isActive = cfg.isSellingActive
-                )
+                LiveThroughputChart(points = uiState.throughputHistory, isActive = cfg.isSellingActive)
                 Spacer(Modifier.height(14.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Daily Quota: ${user.todayMbShared.toInt()} / ${cfg.dailyCapMb} MB",
-                        color = VaultColors.TextSecondary,
-                        fontSize = 12.sp
-                    )
-                    Text(
-                        text = "${(dailyProgress * 100).toInt()}%",
-                        color = VaultColors.Emerald,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Daily Quota: ${"%.1f".format(user.todayMbShared)} / ${cfg.dailyCapMb} MB", color = VaultColors.TextSecondary, fontSize = 12.sp)
+                    Text("${(dailyProgress * 100).toInt()}%", color = VaultColors.Emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
@@ -320,17 +260,8 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Wi-Fi Only Data Saver",
-                            color = VaultColors.TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = "Auto-pause when on SIM 4G/5G (Note: 5G pays 1.35x)",
-                            color = VaultColors.TextSecondary,
-                            fontSize = 11.sp
-                        )
+                        Text("Wi-Fi Only Saver", color = VaultColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text("Pause automatically on SIM 4G/5G", color = VaultColors.TextSecondary, fontSize = 11.sp)
                     }
                     Switch(
                         checked = cfg.wifiOnlyMode,
@@ -340,36 +271,30 @@ fun DashboardScreen(
                 }
 
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Max Daily Cap: ${cfg.dailyCapMb / 1024} GB",
-                    color = VaultColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                Text("Max Daily Cap: ${cfg.dailyCapMb / 1024} GB", color = VaultColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Slider(
                     value = (cfg.dailyCapMb / 1024f),
-                    onValueChange = { gb ->
-                        onUpdateConfig(cfg.copy(dailyCapMb = gb.toInt().coerceIn(1, 20) * 1024))
-                    },
+                    onValueChange = { gb -> onUpdateConfig(cfg.copy(dailyCapMb = gb.toInt().coerceIn(1, 20) * 1024)) },
                     valueRange = 1f..20f,
                     steps = 18,
-                    colors = SliderDefaults.colors(
-                        thumbColor = VaultColors.Cyan,
-                        activeTrackColor = VaultColors.Cyan
-                    )
+                    colors = SliderDefaults.colors(thumbColor = VaultColors.Cyan, activeTrackColor = VaultColors.Cyan)
                 )
             }
         }
 
-        // 7-Day Earnings Analytics
         item {
             VaultGlassCard {
-                SectionTitle(
-                    title = "7-Day Earnings Analytics",
-                    subtitle = "Daily bandwidth settlement in INR (₹)"
-                )
+                SectionTitle("7-Day Recorded Earnings", "Real SQLite bandwidth logs in INR (₹)")
                 Spacer(Modifier.height(12.dp))
-                SevenDayEarningsChart(days = uiState.appState.dailyStats)
+                if (uiState.dailyStats.isEmpty()) {
+                    Text(
+                        text = "No bandwidth logs recorded yet. Start metering to populate live daily charts.",
+                        color = VaultColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    SevenDayEarningsChart(days = uiState.dailyStats)
+                }
             }
         }
     }

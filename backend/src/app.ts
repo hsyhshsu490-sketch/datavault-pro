@@ -7,8 +7,13 @@ import { createAuthRouter } from './routes/auth.js';
 import { createPayoutsRouter } from './routes/payouts.js';
 import { createUserRouter } from './routes/user.js';
 import { createWebhooksRouter } from './routes/webhooks.js';
+import { FetchLike } from './services/ifscService.js';
 
-export function createApp(db: DatabaseSync, config: AppConfig) {
+export function createApp(
+  db: DatabaseSync,
+  config: AppConfig,
+  fetchFn: FetchLike = fetch,
+) {
   const app = express();
   app.use(cors());
   app.use(express.json());
@@ -18,13 +23,14 @@ export function createApp(db: DatabaseSync, config: AppConfig) {
       status: 'ok',
       service: 'datavault-pro-backend',
       gatewayMode: config.payoutGatewayMode,
+      realtimeSse: true,
       timestamp: new Date().toISOString(),
     });
   });
 
   app.use('/api/auth', createAuthRouter(db));
   app.use('/api', createUserRouter(db));
-  app.use('/api/payouts', createPayoutsRouter(db, config));
+  app.use('/api/payouts', createPayoutsRouter(db, config, fetchFn));
   app.use('/api/admin', createAdminRouter(db, config));
   app.use('/api/webhooks', createWebhooksRouter(db, config));
 

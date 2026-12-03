@@ -52,6 +52,19 @@ export interface AdminUser {
   isFrozen: boolean;
 }
 
+export interface BandwidthLogEntry {
+  id: string;
+  user_id: string;
+  user_name?: string;
+  user_phone?: string;
+  mb_shared: number;
+  network_type: string;
+  earned_inr: number;
+  effective_rate: number;
+  device_battery_pct: number;
+  created_at: string;
+}
+
 export interface FraudAlert {
   id: string;
   user_id: string;
@@ -69,13 +82,15 @@ export interface AdminOverview {
     totalUsers: number;
     totalGbSold: number;
     totalUserEarnings: number;
+    totalWithdrawnInr: number;
+    totalTdsDeducted: number;
     totalSettledOut: number;
     pendingPayoutCount: number;
     pendingPayoutAmount: number;
-    estimatedPlatformRevenue: number;
   };
   rates: PlatformRates;
   withdrawals: AdminWithdrawal[];
   users: AdminUser[];
+  recentBandwidth: BandwidthLogEntry[];
   fraudAlerts: FraudAlert[];
 }

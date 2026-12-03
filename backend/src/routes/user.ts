@@ -1,17 +1,28 @@
 import { DatabaseSync } from 'node:sqlite';
 import { Router } from 'express';
 import { getPlatformRates } from '../db.js';
+import { realtimeHub } from '../services/realtime.js';
 import {
   calculateBandwidthReward,
   roundMoney,
   VIP_TIERS,
 } from '../utils/financial.js';
 import { generateToken, hashSecret, verifySecret } from '../utils/security.js';
-import { AuthedRequest, getUserById, requireAuth, sanitizeUser } from './helpers.js';
+import {
+  AuthedRequest,
+  getUserById,
+  requireAuth,
+  sanitizeUser,
+} from './helpers.js';
 
 export function createUserRouter(db: DatabaseSync): Router {
   const router = Router();
   const auth = requireAuth(db);
+
+  // Real-time Server-Sent Events stream for connected Android app users
+  router.get('/events', auth, (req: AuthedRequest, res) => {
+    realtimeHub.subscribeUser(req.user!.id, res);
+  });
 
   router.get('/dashboard', auth, (req: AuthedRequest, res) => {
     const user = req.user!;
@@ -22,13 +33,27 @@ export function createUserRouter(db: DatabaseSync): Router {
          FROM bandwidth_logs
          WHERE user_id = ?
          ORDER BY created_at DESC
-         LIMIT 14`,
+         LIMIT 50`,
       )
       .all(user.id);
 
+    const dailyAgg = db
+      .prepare(
+        `SELECT substr(created_at, 1, 10) as day,
+                ROUND(SUM(mb_shared), 2) as mb_shared,
+                ROUND(SUM(earned_inr), 2) as earned_inr
+         FROM bandwidth_logs
+         WHERE user_id = ?
+         GROUP BY substr(created_at, 1, 10)
+         ORDER BY day DESC
+         LIMIT 7`,
+      )
+      .all(user.id)
+      .reverse();
+
     const recentWithdrawals = db
       .prepare(
-        `SELECT * FROM withdrawals WHERE user_id = ? ORDER BY created_at DESC LIMIT 10`,
+        `SELECT * FROM withdrawals WHERE user_id = ? ORDER BY created_at DESC LIMIT 20`,
       )
       .all(user.id);
 
@@ -37,6 +62,7 @@ export function createUserRouter(db: DatabaseSync): Router {
       rates,
       tiers: VIP_TIERS,
       bandwidthLogs: logs,
+      dailyStats: dailyAgg,
       recentWithdrawals,
     });
   });
@@ -54,7 +80,7 @@ export function createUserRouter(db: DatabaseSync): Router {
       rawNetwork === 'CELLULAR_5G' || rawNetwork === 'CELLULAR_4G'
         ? rawNetwork
         : 'WIFI';
-    const batteryPct = Math.min(100, Math.max(0, Number(req.body?.batteryPct ?? 85)));
+    const batteryPct = Math.min(100, Math.max(0, Number(req.body?.batteryPct ?? 100)));
 
     if (!Number.isFinite(mbShared) || mbShared <= 0 || mbShared > 5120) {
       res.status(400).json({ error: 'Invalid mbShared payload (must be 0 < mb <= 5120)' });
@@ -69,24 +95,34 @@ export function createUserRouter(db: DatabaseSync): Router {
       rates,
     );
     const gbAdded = mbShared / 1024;
-    const xpGained = Math.max(5, Math.round(mbShared / 5));
+    const xpGained = Math.max(1, Math.round(mbShared));
     const now = new Date().toISOString();
+    const todayPrefix = now.slice(0, 10);
 
     db.exec('BEGIN IMMEDIATE');
     try {
+      const todayRow = db
+        .prepare(
+          `SELECT COALESCE(SUM(mb_shared), 0) as total
+           FROM bandwidth_logs
+           WHERE user_id = ? AND created_at LIKE ?`,
+        )
+        .get(user.id, `${todayPrefix}%`) as { total: number };
+      const newTodayMb = roundMoney(todayRow.total + mbShared);
+
       db.prepare(
         `UPDATE users
          SET balance_inr = ROUND(balance_inr + ?, 2),
              total_earned_inr = ROUND(total_earned_inr + ?, 2),
              total_gb_sold = ROUND(total_gb_sold + ?, 4),
-             today_mb_shared = ROUND(today_mb_shared + ?, 2),
+             today_mb_shared = ?,
              xp_points = xp_points + ?
          WHERE id = ?`,
       ).run(
         reward.earnedInr,
         reward.earnedInr,
         gbAdded,
-        mbShared,
+        newTodayMb,
         xpGained,
         user.id,
       );
@@ -107,7 +143,6 @@ export function createUserRouter(db: DatabaseSync): Router {
         now,
       );
 
-      // Credit referrer lifetime commission
       if (user.referred_by && reward.earnedInr > 0) {
         const refReward = roundMoney((reward.earnedInr * rates.referralPercent) / 100);
         if (refReward > 0) {
@@ -120,17 +155,18 @@ export function createUserRouter(db: DatabaseSync): Router {
         }
       }
 
-      // Anti-fraud check on abnormally large single burst
       if (mbShared > 2048) {
+        const alertId = generateToken('fa');
         db.prepare(
           `INSERT INTO fraud_alerts (id, user_id, severity, category, message, resolved, created_at)
            VALUES (?, ?, 'high', 'THROUGHPUT_SPIKE', ?, 0, ?)`,
         ).run(
-          generateToken('fa'),
+          alertId,
           user.id,
           `Single heartbeat burst of ${mbShared} MB exceeded 2 GB threshold.`,
           now,
         );
+        realtimeHub.broadcastAdmin('fraud_alert', { id: alertId, userId: user.id });
       }
 
       db.exec('COMMIT');
@@ -139,14 +175,21 @@ export function createUserRouter(db: DatabaseSync): Router {
       throw err;
     }
 
-    const updated = getUserById(db, user.id)!;
+    const updated = sanitizeUser(getUserById(db, user.id)!);
+    realtimeHub.broadcastUser(user.id, 'balance_updated', { user: updated });
+    realtimeHub.broadcastAdmin('bandwidth_recorded', {
+      userId: user.id,
+      mbShared: roundMoney(mbShared),
+      earnedInr: reward.earnedInr,
+      networkType,
+    });
 
     res.json({
       earnedInr: reward.earnedInr,
       effectiveRatePerGb: reward.effectiveRatePerGb,
       multiplier: reward.multiplier,
       xpGained,
-      user: sanitizeUser(updated),
+      user: updated,
     });
   });
 
@@ -154,31 +197,29 @@ export function createUserRouter(db: DatabaseSync): Router {
     const user = req.user!;
     const today = new Date().toISOString().slice(0, 10);
     if (user.last_checkin_date === today) {
-      res.status(400).json({ error: 'Daily streak reward already claimed today' });
+      res.status(400).json({ error: 'Daily streak already checked in today' });
       return;
     }
 
     const nextStreak = user.streak_days + 1;
-    const bonusInr = roundMoney(Math.min(50, 5 + nextStreak * 2));
     const bonusXp = 50 + nextStreak * 15;
 
     db.prepare(
       `UPDATE users
        SET streak_days = ?,
            last_checkin_date = ?,
-           balance_inr = ROUND(balance_inr + ?, 2),
-           total_earned_inr = ROUND(total_earned_inr + ?, 2),
            xp_points = xp_points + ?
        WHERE id = ?`,
-    ).run(nextStreak, today, bonusInr, bonusInr, bonusXp, user.id);
+    ).run(nextStreak, today, bonusXp, user.id);
 
-    const updated = getUserById(db, user.id)!;
+    const updated = sanitizeUser(getUserById(db, user.id)!);
+    realtimeHub.broadcastUser(user.id, 'balance_updated', { user: updated });
+    realtimeHub.broadcastAdmin('user_updated', { user: updated });
 
     res.json({
       streakDays: nextStreak,
-      bonusInr,
       bonusXp,
-      user: sanitizeUser(updated),
+      user: updated,
     });
   });
 
@@ -189,17 +230,10 @@ export function createUserRouter(db: DatabaseSync): Router {
         `SELECT id, name, total_gb_sold, total_earned_inr, xp_points, streak_days
          FROM users
          WHERE role = 'user'
-         ORDER BY total_gb_sold DESC
-         LIMIT 10`,
+         ORDER BY total_gb_sold DESC, created_at ASC
+         LIMIT 20`,
       )
-      .all() as Array<{
-      id: string;
-      name: string;
-      total_gb_sold: number;
-      total_earned_inr: number;
-      xp_points: number;
-      streak_days: number;
-    }>;
+      .all();
 
     const referrals = db
       .prepare(
@@ -240,8 +274,10 @@ export function createUserRouter(db: DatabaseSync): Router {
        WHERE id = ?`,
     ).run(pan, aadhaar.slice(-4), user.id);
 
-    const updated = getUserById(db, user.id)!;
-    res.json({ user: sanitizeUser(updated) });
+    const updated = sanitizeUser(getUserById(db, user.id)!);
+    realtimeHub.broadcastUser(user.id, 'kyc_updated', { user: updated });
+    realtimeHub.broadcastAdmin('kyc_submitted', { user: updated });
+    res.json({ user: updated });
   });
 
   router.post('/security/pin', auth, (req: AuthedRequest, res) => {

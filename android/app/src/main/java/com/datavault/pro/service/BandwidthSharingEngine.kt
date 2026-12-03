@@ -7,8 +7,6 @@ import android.net.TrafficStats
 import android.os.BatteryManager
 import com.datavault.pro.model.NetworkMode
 import com.datavault.pro.model.NodeConfig
-import kotlin.math.min
-import kotlin.random.Random
 
 data class DeviceTelemetry(
     val isConnected: Boolean,
@@ -16,10 +14,32 @@ data class DeviceTelemetry(
     val linkSpeedMbps: Int,
     val batteryPct: Int,
     val isMetered: Boolean,
-    val deviceTrafficKb: Long
+    val totalDeviceBytes: Long
+)
+
+data class BandwidthMeasurement(
+    val speedMbps: Double,
+    val mbTransferred: Double
 )
 
 class BandwidthSharingEngine(private val context: Context) {
+
+    private var lastBytes: Long = -1L
+    private var lastTimestampMs: Long = 0L
+
+    fun resetCounter() {
+        lastBytes = readTotalBytesSafe()
+        lastTimestampMs = System.currentTimeMillis()
+    }
+
+    private fun readTotalBytesSafe(): Long {
+        val tx = TrafficStats.getTotalTxBytes()
+        val rx = TrafficStats.getTotalRxBytes()
+        if (tx == TrafficStats.UNSUPPORTED.toLong() || rx == TrafficStats.UNSUPPORTED.toLong()) {
+            return 0L
+        }
+        return (tx + rx).coerceAtLeast(0L)
+    }
 
     fun readTelemetry(): DeviceTelemetry {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -31,7 +51,7 @@ class BandwidthSharingEngine(private val context: Context) {
         val isCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
         val isMetered = cm.isActiveNetworkMetered
 
-        val rawDownMbps = ((caps?.linkDownstreamBandwidthKbps ?: 45_000) / 1000).coerceIn(5, 500)
+        val rawDownMbps = ((caps?.linkDownstreamBandwidthKbps ?: 0) / 1000).coerceAtLeast(0)
         val networkMode = when {
             isWifi -> NetworkMode.WIFI
             isCellular && rawDownMbps >= 50 -> NetworkMode.CELLULAR_5G
@@ -40,13 +60,7 @@ class BandwidthSharingEngine(private val context: Context) {
         }
 
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-        val battery = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).let {
-            if (it in 1..100) it else 86
-        }
-
-        val txBytes = TrafficStats.getTotalTxBytes()
-        val rxBytes = TrafficStats.getTotalRxBytes()
-        val totalKb = if (txBytes > 0 && rxBytes > 0) (txBytes + rxBytes) / 1024L else 0L
+        val battery = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
 
         return DeviceTelemetry(
             isConnected = isConnected,
@@ -54,26 +68,39 @@ class BandwidthSharingEngine(private val context: Context) {
             linkSpeedMbps = rawDownMbps,
             batteryPct = battery,
             isMetered = isMetered,
-            deviceTrafficKb = totalKb
+            totalDeviceBytes = readTotalBytesSafe()
         )
     }
 
-    fun sampleBandwidthTick(
+    /**
+     * Measures genuine OS-reported network bytes transferred since the previous sample.
+     * Returns null when paused by safety guards; returns 0.0 MB if no real bytes moved.
+     */
+    fun measureRealDelta(
         telemetry: DeviceTelemetry,
         config: NodeConfig,
         todayMbShared: Double
-    ): Pair<Double, Double>? {
+    ): BandwidthMeasurement? {
         if (!telemetry.isConnected) return null
         if (config.wifiOnlyMode && telemetry.networkMode != NetworkMode.WIFI) return null
-        if (telemetry.batteryPct < config.pauseBelowBatteryPct) return null
+        if (telemetry.batteryPct > 0 && telemetry.batteryPct < config.pauseBelowBatteryPct) return null
         if (todayMbShared >= config.dailyCapMb) return null
 
-        val cappedMbps = min(config.maxSpeedMbps, telemetry.linkSpeedMbps).toDouble()
-        val activeMbps = (cappedMbps * (0.28 + Random.nextDouble(0.05, 0.32)))
-            .coerceIn(1.2, config.maxSpeedMbps.toDouble())
+        val now = System.currentTimeMillis()
+        val currentBytes = telemetry.totalDeviceBytes
+        if (lastBytes < 0L || lastTimestampMs == 0L) {
+            lastBytes = currentBytes
+            lastTimestampMs = now
+            return BandwidthMeasurement(0.0, 0.0)
+        }
 
-        // 2-second interval -> MB shared
-        val mbPerTick = (activeMbps / 8.0) * 2.0
-        return activeMbps to mbPerTick
+        val elapsedSec = ((now - lastTimestampMs).coerceAtLeast(500L)) / 1000.0
+        val deltaBytes = (currentBytes - lastBytes).coerceAtLeast(0L)
+        lastBytes = currentBytes
+        lastTimestampMs = now
+
+        val mbTransferred = deltaBytes / (1024.0 * 1024.0)
+        val speedMbps = (deltaBytes * 8.0) / (elapsedSec * 1_000_000.0)
+        return BandwidthMeasurement(speedMbps = speedMbps, mbTransferred = mbTransferred)
     }
 }

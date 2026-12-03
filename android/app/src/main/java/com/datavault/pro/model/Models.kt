@@ -24,15 +24,15 @@ enum class VipTier(
 }
 
 enum class NetworkMode(val label: String, val apiValue: String) {
-    WIFI("Wi-Fi Fiber", "WIFI"),
-    CELLULAR_5G("5G Turbo", "CELLULAR_5G"),
+    WIFI("Wi-Fi", "WIFI"),
+    CELLULAR_5G("5G", "CELLULAR_5G"),
     CELLULAR_4G("4G LTE", "CELLULAR_4G")
 }
 
 enum class PayoutRail(val label: String, val eta: String) {
-    UPI("UPI Instant", "Instant (< 10 sec)"),
-    IMPS("IMPS 24x7", "Instant (1-2 mins)"),
-    NEFT("NEFT Zero-Fee", "30 mins batch")
+    UPI("UPI Instant", "Real-time queue / gateway"),
+    IMPS("IMPS 24x7", "Bank IMPS transfer"),
+    NEFT("NEFT Zero-Fee", "Bank NEFT batch")
 }
 
 enum class KycStatus(val label: String) {
@@ -44,26 +44,26 @@ enum class KycStatus(val label: String) {
 
 @Serializable
 data class UserProfile(
-    val id: String = "usr_rahul",
-    val name: String = "Rahul Verma",
-    val phone: String = "+919876543210",
-    val email: String = "rahul.verma@datavault.in",
-    val balanceInr: Double = 1842.50,
-    val bonusLockedInr: Double = 120.0,
-    val totalEarnedInr: Double = 4942.50,
-    val totalWithdrawnInr: Double = 3100.0,
-    val ytdWithdrawnInr: Double = 3100.0,
+    val id: String = "",
+    val name: String = "",
+    val phone: String = "",
+    val email: String = "",
+    val balanceInr: Double = 0.0,
+    val bonusLockedInr: Double = 0.0,
+    val totalEarnedInr: Double = 0.0,
+    val totalWithdrawnInr: Double = 0.0,
+    val ytdWithdrawnInr: Double = 0.0,
     val tdsDeductedInr: Double = 0.0,
-    val totalGbSold: Double = 34.6,
-    val todayMbShared: Double = 642.4,
-    val streakDays: Int = 5,
+    val totalGbSold: Double = 0.0,
+    val todayMbShared: Double = 0.0,
+    val streakDays: Int = 0,
     val lastCheckinDate: String? = null,
-    val xpPoints: Int = 2840,
-    val referralCode: String = "RAHUL2026",
-    val kycStatus: String = "verified",
-    val kycPanMasked: String? = "AB••••4F",
-    val kycAadhaarLast4: String? = "4829",
-    val trustScore: Int = 98,
+    val xpPoints: Int = 0,
+    val referralCode: String = "",
+    val kycStatus: String = "unverified",
+    val kycPanMasked: String? = null,
+    val kycAadhaarLast4: String? = null,
+    val trustScore: Int = 100,
     val isFrozen: Boolean = false
 ) {
     val vipTier: VipTier get() = VipTier.fromGb(totalGbSold)
@@ -96,7 +96,6 @@ data class NodeConfig(
     val isSellingActive: Boolean = false,
     val wifiOnlyMode: Boolean = false,
     val dailyCapMb: Int = 4096,
-    val maxSpeedMbps: Int = 40,
     val pauseBelowBatteryPct: Int = 20,
     val serverUrl: String = "http://10.0.2.2:4000"
 )
@@ -111,7 +110,7 @@ data class BandwidthDayStat(
 @Serializable
 data class PayoutMethod(
     val id: String,
-    val type: String, // "UPI" or "BANK"
+    val type: String,
     val label: String,
     val upiVpa: String? = null,
     val upiApp: String? = null,
@@ -127,8 +126,7 @@ data class PayoutMethod(
 @Serializable
 data class WithdrawalReceipt(
     val id: String,
-    val userId: String = "usr_rahul",
-    val userName: String = "Rahul Verma",
+    val userId: String = "",
     val rail: String,
     val destinationLabel: String,
     val destinationSub: String,
@@ -136,11 +134,11 @@ data class WithdrawalReceipt(
     val platformFee: Double,
     val tdsAmount: Double,
     val netAmount: Double,
-    val status: String, // pending, processing, settled, rejected, reversed
+    val status: String,
     val gatewayProvider: String,
     val gatewayPayoutId: String,
     val utrNumber: String? = null,
-    val riskScore: Int = 10,
+    val riskScore: Int = 0,
     val rejectionReason: String? = null,
     val createdAt: String
 )
@@ -158,9 +156,9 @@ data class WithdrawalQuote(
 data class UpiVerifyResult(
     val valid: Boolean,
     val upiVpa: String,
-    val beneficiaryName: String,
     val providerApp: String,
-    val sponsorBank: String
+    val sponsorBank: String,
+    val verificationSource: String
 )
 
 data class IfscLookupResult(
@@ -169,12 +167,13 @@ data class IfscLookupResult(
     val branch: String,
     val city: String,
     val state: String,
-    val imps: Boolean = true,
-    val neft: Boolean = true
+    val imps: Boolean,
+    val neft: Boolean
 )
 
 @Serializable
 data class LeaderboardEntry(
+    val id: String,
     val name: String,
     val totalGbSold: Double,
     val totalEarnedInr: Double,
@@ -186,17 +185,6 @@ data class LeaderboardEntry(
 data class ReferralItem(
     val name: String,
     val totalGbSold: Double,
-    val commissionEarnedInr: Double,
-    val joinedLabel: String
-)
-
-@Serializable
-data class FraudAlertItem(
-    val id: String,
-    val userId: String,
-    val userName: String,
-    val severity: String,
-    val category: String,
-    val message: String,
-    val resolved: Boolean
+    val totalEarnedInr: Double,
+    val createdAt: String
 )

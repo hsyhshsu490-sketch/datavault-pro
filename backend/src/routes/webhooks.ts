@@ -1,7 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import { Router } from 'express';
 import { AppConfig } from '../config.js';
+import { realtimeHub } from '../services/realtime.js';
 import { verifyHmacSignature } from '../utils/security.js';
+import { getUserById, sanitizeUser } from './helpers.js';
 
 interface WithdrawalWebhookRow {
   id: string;
@@ -41,7 +43,7 @@ export function createWebhooksRouter(
 
     const wd = db
       .prepare('SELECT * FROM withdrawals WHERE id = ?')
-      .get(withdrawalId) as WithdrawalWebhookRow | undefined;
+      .get(withdrawalId) as unknown as WithdrawalWebhookRow | undefined;
 
     if (!wd) {
       res.status(404).json({ error: 'Withdrawal not found' });
@@ -91,6 +93,16 @@ export function createWebhooksRouter(
         throw err;
       }
     }
+
+    const updated = db
+      .prepare('SELECT * FROM withdrawals WHERE id = ?')
+      .get(wd.id);
+    const user = sanitizeUser(getUserById(db, wd.user_id)!);
+    realtimeHub.broadcastUser(wd.user_id, 'withdrawal_updated', {
+      withdrawal: updated,
+      user,
+    });
+    realtimeHub.broadcastAdmin('withdrawal_updated', { withdrawal: updated });
 
     res.json({ ok: true });
   });

@@ -70,15 +70,15 @@ fun WalletScreen(
     onVerifyUpi: (String) -> Unit,
     onClearUpiVerify: () -> Unit,
     onLookupIfsc: (String) -> Unit,
-    onAddUpiMethod: (vpa: String, holderName: String, setPrimary: Boolean) -> Unit,
-    onAddBankMethod: (holder: String, acc: String, confirmAcc: String, ifsc: String, primary: Boolean) -> Boolean,
+    onAddUpiMethod: (vpa: String, holderName: String, setPrimary: Boolean, onDone: () -> Unit) -> Unit,
+    onAddBankMethod: (holder: String, acc: String, confirmAcc: String, ifsc: String, primary: Boolean, onDone: () -> Unit) -> Unit,
     onDeleteMethod: (String) -> Unit,
     getQuote: (Double, PayoutRail) -> WithdrawalQuote,
-    onExecuteWithdraw: (PayoutMethod, PayoutRail, Double, String) -> Boolean,
+    onExecuteWithdraw: (PayoutMethod, PayoutRail, Double, String, () -> Unit) -> Unit,
     onOpenReceipt: (WithdrawalReceipt) -> Unit
 ) {
-    val user = uiState.appState.user
-    val methods = uiState.appState.payoutMethods
+    val user = uiState.user
+    val methods = uiState.payoutMethods
 
     var selectedRail by remember { mutableStateOf(PayoutRail.UPI) }
     val matchingMethods = methods.filter {
@@ -93,7 +93,7 @@ fun WalletScreen(
     }
     val activeMethod = matchingMethods.firstOrNull { it.id == selectedMethodId } ?: matchingMethods.firstOrNull()
 
-    var amountInput by remember { mutableStateOf("250") }
+    var amountInput by remember { mutableStateOf("") }
     val amountVal = amountInput.toDoubleOrNull() ?: 0.0
     val quote = getQuote(amountVal, selectedRail)
 
@@ -108,8 +108,9 @@ fun WalletScreen(
             railLabel = selectedRail.label,
             onDismiss = { showPinDialog = false },
             onConfirmPin = { pin ->
-                if (onExecuteWithdraw(activeMethod, selectedRail, amountVal, pin)) {
+                onExecuteWithdraw(activeMethod, selectedRail, amountVal, pin) {
                     showPinDialog = false
+                    amountInput = ""
                 }
             }
         )
@@ -124,8 +125,9 @@ fun WalletScreen(
                 showAddUpiDialog = false
             },
             onSave = { vpa, holder ->
-                onAddUpiMethod(vpa, holder, true)
-                showAddUpiDialog = false
+                onAddUpiMethod(vpa, holder, true) {
+                    showAddUpiDialog = false
+                }
             }
         )
     }
@@ -136,7 +138,7 @@ fun WalletScreen(
             onLookupIfsc = onLookupIfsc,
             onDismiss = { showAddBankDialog = false },
             onSave = { holder, acc, confirmAcc, ifsc ->
-                if (onAddBankMethod(holder, acc, confirmAcc, ifsc, true)) {
+                onAddBankMethod(holder, acc, confirmAcc, ifsc, true) {
                     showAddBankDialog = false
                 }
             }
@@ -150,7 +152,6 @@ fun WalletScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Multi-metric Wallet Header
         item {
             VaultGlassCard(
                 borderColor = VaultColors.Emerald.copy(alpha = 0.45f),
@@ -178,30 +179,23 @@ fun WalletScreen(
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MetricMiniTile("Withdrawn", "₹${user.totalWithdrawnInr.toInt()}", VaultColors.TextPrimary, Modifier.weight(1f))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricMiniTile("Withdrawn", "₹${"%.2f".format(user.totalWithdrawnInr)}", VaultColors.TextPrimary, Modifier.weight(1f))
                     MetricMiniTile("Daily Limit", "₹${quote.dailyLimitInr.toInt()}", VaultColors.Cyan, Modifier.weight(1f))
-                    MetricMiniTile("TDS YTD", "₹${user.tdsDeductedInr.toInt()}", VaultColors.Amber, Modifier.weight(1f))
+                    MetricMiniTile("TDS YTD", "₹${"%.2f".format(user.tdsDeductedInr)}", VaultColors.Amber, Modifier.weight(1f))
                 }
             }
         }
 
-        // Withdrawal Composer (UPI / IMPS / NEFT)
         item {
             VaultGlassCard {
                 SectionTitle(
-                    title = "Advanced Payout Transfer",
-                    subtitle = "Choose UPI Instant, IMPS 24x7, or Zero-Fee NEFT"
+                    title = "UPI & Bank Withdrawal",
+                    subtitle = "Dispatched in real time to backend & Web Admin queue"
                 )
                 Spacer(Modifier.height(10.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PayoutRail.entries.forEach { rail ->
                         val selected = rail == selectedRail
                         Surface(
@@ -210,26 +204,11 @@ fun WalletScreen(
                                 .clickable { selectedRail = rail },
                             shape = RoundedCornerShape(14.dp),
                             color = if (selected) VaultColors.Emerald.copy(alpha = 0.16f) else VaultColors.SurfaceElevated,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) VaultColors.Emerald else VaultColors.BorderSubtle
-                            )
+                            border = BorderStroke(1.dp, if (selected) VaultColors.Emerald else VaultColors.BorderSubtle)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = rail.name,
-                                    color = if (selected) VaultColors.Emerald else VaultColors.TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    text = rail.eta,
-                                    color = VaultColors.TextSecondary,
-                                    fontSize = 10.sp
-                                )
+                            Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(rail.name, color = if (selected) VaultColors.Emerald else VaultColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(rail.eta, color = VaultColors.TextSecondary, fontSize = 10.sp)
                             }
                         }
                     }
@@ -242,7 +221,7 @@ fun WalletScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (selectedRail == PayoutRail.UPI) "Select Verified UPI ID" else "Select Bank Account",
+                        text = if (selectedRail == PayoutRail.UPI) "Linked UPI IDs" else "Linked Bank Accounts",
                         color = VaultColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp
@@ -257,18 +236,14 @@ fun WalletScreen(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = VaultColors.Cyan)
                         Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (selectedRail == PayoutRail.UPI) "Add UPI" else "Add Bank",
-                            color = VaultColors.Cyan,
-                            fontSize = 12.sp
-                        )
+                        Text(if (selectedRail == PayoutRail.UPI) "Add UPI" else "Add Bank", color = VaultColors.Cyan, fontSize = 12.sp)
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
                 if (matchingMethods.isEmpty()) {
                     Text(
-                        text = "No ${if (selectedRail == PayoutRail.UPI) "UPI ID" else "Bank Account"} linked yet. Tap Add above.",
+                        text = "No ${if (selectedRail == PayoutRail.UPI) "UPI ID" else "Bank Account"} linked yet.",
                         color = VaultColors.Amber,
                         fontSize = 12.sp
                     )
@@ -282,10 +257,7 @@ fun WalletScreen(
                                 .clickable { selectedMethodId = method.id },
                             shape = RoundedCornerShape(14.dp),
                             color = if (chosen) VaultColors.Cyan.copy(alpha = 0.12f) else VaultColors.SurfaceElevated,
-                            border = BorderStroke(
-                                1.dp,
-                                if (chosen) VaultColors.Cyan else VaultColors.BorderSubtle
-                            )
+                            border = BorderStroke(1.dp, if (chosen) VaultColors.Cyan else VaultColors.BorderSubtle)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -306,12 +278,7 @@ fun WalletScreen(
                                     )
                                     Column {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                text = method.upiVpa ?: method.label,
-                                                color = VaultColors.TextPrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp
-                                            )
+                                            Text(method.upiVpa ?: method.label, color = VaultColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                             Icon(Icons.Rounded.Verified, contentDescription = null, tint = VaultColors.Emerald, modifier = Modifier.size(14.dp))
                                         }
                                         Text(
@@ -355,11 +322,11 @@ fun WalletScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("100", "250", "500", "1000", "MAX").forEach { preset ->
+                    listOf("50", "100", "250", "500", "MAX").forEach { preset ->
                         Surface(
                             modifier = Modifier.clickable {
                                 amountInput = if (preset == "MAX") {
-                                    user.balanceInr.toInt().toString()
+                                    "%.2f".format(user.balanceInr)
                                 } else preset
                             },
                             shape = RoundedCornerShape(50),
@@ -367,7 +334,7 @@ fun WalletScreen(
                             border = BorderStroke(1.dp, VaultColors.BorderSubtle)
                         ) {
                             Text(
-                                text = if (preset == "MAX") "MAX ₹${user.balanceInr.toInt()}" else "₹$preset",
+                                text = if (preset == "MAX") "MAX" else "₹$preset",
                                 color = VaultColors.Cyan,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -377,7 +344,6 @@ fun WalletScreen(
                     }
                 }
 
-                // Live Fee & TDS Breakdown
                 Spacer(Modifier.height(14.dp))
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -404,16 +370,13 @@ fun WalletScreen(
                         .fillMaxWidth()
                         .height(50.dp),
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VaultColors.Emerald,
-                        contentColor = VaultColors.ObsidianBg
-                    )
+                    colors = ButtonDefaults.buttonColors(containerColor = VaultColors.Emerald, contentColor = VaultColors.ObsidianBg)
                 ) {
                     Text(
-                        text = if (amountVal < quote.minAllowed) {
-                            "Min ${selectedRail.name} Payout is ₹${quote.minAllowed.toInt()}"
-                        } else {
-                            "Withdraw ₹${"%.2f".format(quote.netAmount)} via ${selectedRail.name}"
+                        text = when {
+                            amountVal < quote.minAllowed -> "Min ${selectedRail.name} Payout is ₹${quote.minAllowed.toInt()}"
+                            amountVal > user.balanceInr -> "Insufficient Balance"
+                            else -> "Withdraw ₹${"%.2f".format(quote.netAmount)} via ${selectedRail.name}"
                         },
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -421,50 +384,47 @@ fun WalletScreen(
             }
         }
 
-        // Withdrawal History & Receipts
         item {
-            SectionTitle(
-                title = "Payout Receipts & History",
-                subtitle = "Tap any transaction to view full UTR & timeline"
-            )
+            SectionTitle("Live Withdrawal History", "Tap any transaction to view UTR & timeline")
         }
 
-        items(uiState.appState.withdrawals, key = { it.id }) { wd ->
-            val statusColor = when (wd.status.lowercase()) {
-                "settled" -> VaultColors.Emerald
-                "pending", "processing" -> VaultColors.Amber
-                else -> VaultColors.Rose
+        if (uiState.withdrawals.isEmpty()) {
+            item {
+                Text("No withdrawal requests submitted yet.", color = VaultColors.TextSecondary, fontSize = 12.sp)
             }
-            VaultGlassCard(
-                modifier = Modifier.clickable { onOpenReceipt(wd) },
-                borderColor = VaultColors.BorderSubtle
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        } else {
+            items(uiState.withdrawals, key = { it.id }) { wd ->
+                val statusColor = when (wd.status.lowercase()) {
+                    "settled" -> VaultColors.Emerald
+                    "pending", "processing" -> VaultColors.Amber
+                    else -> VaultColors.Rose
+                }
+                VaultGlassCard(
+                    modifier = Modifier.clickable { onOpenReceipt(wd) },
+                    borderColor = VaultColors.BorderSubtle
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatusPill(wd.rail, VaultColors.Cyan)
-                            Text(wd.destinationLabel, color = VaultColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StatusPill(wd.rail, VaultColors.Cyan)
+                                Text(wd.destinationLabel, color = VaultColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                            Text(
+                                text = "${wd.createdAt} • ${wd.utrNumber ?: wd.gatewayPayoutId}",
+                                color = VaultColors.TextSecondary,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
                         }
-                        Text(
-                            text = "${wd.createdAt} • ${wd.utrNumber ?: wd.gatewayPayoutId}",
-                            color = VaultColors.TextSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "₹${"%.2f".format(wd.netAmount)}",
-                            color = VaultColors.TextPrimary,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 15.sp
-                        )
-                        StatusPill(wd.status.uppercase(), statusColor)
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("₹${"%.2f".format(wd.netAmount)}", color = VaultColors.TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                            StatusPill(wd.status.uppercase(), statusColor)
+                        }
                     }
                 }
             }
@@ -488,7 +448,7 @@ private fun AddUpiMethodDialog(
     onSave: (vpa: String, holder: String) -> Unit
 ) {
     var vpa by remember { mutableStateOf("") }
-    var holder by remember { mutableStateOf(uiState.appState.user.name.uppercase()) }
+    var holder by remember { mutableStateOf(uiState.user.name.uppercase()) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -497,7 +457,7 @@ private fun AddUpiMethodDialog(
             border = BorderStroke(1.dp, VaultColors.BorderSubtle)
         ) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Link & Verify UPI ID", color = VaultColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("Link UPI ID", color = VaultColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
 
                 OutlinedTextField(
                     value = vpa,
@@ -518,7 +478,7 @@ private fun AddUpiMethodDialog(
                     listOf("@okicici", "@ybl", "@paytm", "@axl", "@sbi").forEach { suffix ->
                         Surface(
                             modifier = Modifier.clickable {
-                                val prefix = vpa.substringBefore("@").ifBlank { "rahul" }
+                                val prefix = vpa.substringBefore("@").ifBlank { "user" }
                                 vpa = "$prefix$suffix"
                                 onVerifyUpi(vpa)
                             },
@@ -530,12 +490,8 @@ private fun AddUpiMethodDialog(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = { onVerifyUpi(vpa) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Verify UPI VPA Name", color = VaultColors.Cyan)
+                OutlinedButton(onClick = { onVerifyUpi(vpa) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                    Text("Check UPI Handle", color = VaultColors.Cyan)
                 }
 
                 uiState.verifiedUpiResult?.let { res ->
@@ -553,8 +509,8 @@ private fun AddUpiMethodDialog(
                         ) {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = VaultColors.Emerald)
                             Column {
-                                Text("${res.beneficiaryName} (${res.providerApp})", color = VaultColors.Emerald, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                Text("Sponsor: ${res.sponsorBank}", color = VaultColors.TextSecondary, fontSize = 11.sp)
+                                Text("${res.providerApp} • ${res.sponsorBank}", color = VaultColors.Emerald, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text("Valid NPCI VPA syntax", color = VaultColors.TextSecondary, fontSize = 11.sp)
                             }
                         }
                     }
@@ -594,10 +550,10 @@ private fun AddBankMethodDialog(
     onDismiss: () -> Unit,
     onSave: (holder: String, acc: String, confirmAcc: String, ifsc: String) -> Unit
 ) {
-    var holder by remember { mutableStateOf(uiState.appState.user.name.uppercase()) }
+    var holder by remember { mutableStateOf(uiState.user.name.uppercase()) }
     var acc by remember { mutableStateOf("") }
     var confirmAcc by remember { mutableStateOf("") }
-    var ifsc by remember { mutableStateOf("HDFC0000240") }
+    var ifsc by remember { mutableStateOf("") }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -608,22 +564,14 @@ private fun AddBankMethodDialog(
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Link Bank Account (IMPS/NEFT)", color = VaultColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
 
-                OutlinedTextField(
-                    value = holder,
-                    onValueChange = { holder = it },
-                    label = { Text("Account Holder Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
+                OutlinedTextField(value = holder, onValueChange = { holder = it }, label = { Text("Account Holder Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     value = acc,
                     onValueChange = { acc = it.filter(Char::isDigit) },
                     label = { Text("Bank Account Number") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = confirmAcc,
@@ -631,8 +579,7 @@ private fun AddBankMethodDialog(
                     label = { Text("Confirm Account Number") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -642,26 +589,22 @@ private fun AddBankMethodDialog(
                     OutlinedTextField(
                         value = ifsc,
                         onValueChange = { ifsc = it.uppercase().take(11) },
-                        label = { Text("IFSC Code") },
+                        label = { Text("11-Char IFSC") },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
+                        modifier = Modifier.weight(1f)
                     )
                     Button(
                         onClick = { onLookupIfsc(ifsc) },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = VaultColors.Cyan, contentColor = VaultColors.ObsidianBg)
                     ) {
-                        Text("Find", fontWeight = FontWeight.Bold)
+                        Text("Lookup", fontWeight = FontWeight.Bold)
                     }
                 }
 
                 uiState.lookedUpIfsc?.let { bank ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = VaultColors.Emerald.copy(alpha = 0.14f)
-                    ) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = VaultColors.Emerald.copy(alpha = 0.14f)) {
                         Column(modifier = Modifier
                             .fillMaxWidth()
                             .padding(10.dp)) {

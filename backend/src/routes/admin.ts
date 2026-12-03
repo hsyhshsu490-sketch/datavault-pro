@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Router } from 'express';
 import { AppConfig } from '../config.js';
 import { getPlatformRates, setPlatformRates } from '../db.js';
+import { realtimeHub } from '../services/realtime.js';
 import { PlatformRates } from '../utils/financial.js';
-import { generateUtr } from '../utils/security.js';
+import { generateToken } from '../utils/security.js';
 import {
   getAllRegularUsers,
   getUserById,
@@ -29,6 +31,28 @@ export function createAdminRouter(
   const router = Router();
   const adminOnly = requireAdmin(db, config);
 
+  router.post('/login', (req, res) => {
+    const secret = String(req.body?.adminSecret ?? '');
+    const a = Buffer.from(secret);
+    const b = Buffer.from(config.adminSecret);
+    if (a.length === 0 || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(401).json({ error: 'Invalid Admin Secret Key' });
+      return;
+    }
+
+    const token = generateToken('adm');
+    db.prepare('INSERT INTO admin_sessions (token, created_at) VALUES (?, ?)').run(
+      token,
+      new Date().toISOString(),
+    );
+    res.json({ token });
+  });
+
+  // Real-time Server-Sent Events stream for GitHub Web Admin Console
+  router.get('/events', adminOnly, (_req, res) => {
+    realtimeHub.subscribeAdmin(res);
+  });
+
   router.get('/overview', adminOnly, (_req, res) => {
     const totals = db
       .prepare(
@@ -36,7 +60,8 @@ export function createAdminRouter(
           COUNT(*) as totalUsers,
           COALESCE(SUM(total_gb_sold), 0) as totalGbSold,
           COALESCE(SUM(total_earned_inr), 0) as totalUserEarnings,
-          COALESCE(SUM(total_withdrawn_inr), 0) as totalSettledOut
+          COALESCE(SUM(total_withdrawn_inr), 0) as totalWithdrawnInr,
+          COALESCE(SUM(tds_deducted_inr), 0) as totalTdsDeducted
          FROM users WHERE role = 'user'`,
       )
       .get() as Record<string, number>;
@@ -47,6 +72,13 @@ export function createAdminRouter(
          FROM withdrawals WHERE status IN ('pending', 'processing')`,
       )
       .get() as { cnt: number; amount: number };
+
+    const settledRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(net_amount), 0) as settledAmount
+         FROM withdrawals WHERE status = 'settled'`,
+      )
+      .get() as { settledAmount: number };
 
     const withdrawals = db
       .prepare(
@@ -62,6 +94,16 @@ export function createAdminRouter(
 
     const users = getAllRegularUsers(db).map(sanitizeUser);
 
+    const recentBandwidth = db
+      .prepare(
+        `SELECT b.*, u.name as user_name, u.phone as user_phone
+         FROM bandwidth_logs b
+         JOIN users u ON u.id = b.user_id
+         ORDER BY b.created_at DESC
+         LIMIT 30`,
+      )
+      .all();
+
     const fraudAlerts = db
       .prepare(
         `SELECT f.*, u.name as user_name, u.phone as user_phone
@@ -75,13 +117,14 @@ export function createAdminRouter(
     res.json({
       stats: {
         ...totals,
+        totalSettledOut: settledRow.settledAmount,
         pendingPayoutCount: pendingCountRow.cnt,
         pendingPayoutAmount: pendingCountRow.amount,
-        estimatedPlatformRevenue: Math.round(totals.totalGbSold * 34 * 100) / 100,
       },
       rates: getPlatformRates(db),
       withdrawals,
       users,
+      recentBandwidth,
       fraudAlerts,
     });
   });
@@ -90,7 +133,7 @@ export function createAdminRouter(
     const wdId = String(req.params.id);
     const wd = db
       .prepare('SELECT * FROM withdrawals WHERE id = ?')
-      .get(wdId) as WithdrawalRow | undefined;
+      .get(wdId) as unknown as WithdrawalRow | undefined;
     if (!wd) {
       res.status(404).json({ error: 'Withdrawal not found' });
       return;
@@ -104,28 +147,47 @@ export function createAdminRouter(
       return;
     }
 
-    const utr = wd.utr_number ?? generateUtr(wd.rail);
+    const suppliedUtr = String(req.body?.utrNumber ?? '').trim().toUpperCase();
+    const finalUtr = suppliedUtr || (wd.utr_number ?? '');
+    if (finalUtr.length < 6) {
+      res.status(400).json({
+        error: 'Real bank/UPI UTR reference number (6+ chars) is required to mark settled',
+      });
+      return;
+    }
+
     const now = new Date().toISOString();
     db.prepare(
       `UPDATE withdrawals
        SET status = 'settled', utr_number = ?, updated_at = ?
        WHERE id = ?`,
-    ).run(utr, now, wd.id);
+    ).run(finalUtr, now, wd.id);
 
     const updated = db
       .prepare('SELECT * FROM withdrawals WHERE id = ?')
       .get(wd.id);
+    const user = sanitizeUser(getUserById(db, wd.user_id)!);
+
+    realtimeHub.broadcastUser(wd.user_id, 'withdrawal_updated', {
+      withdrawal: updated,
+      user,
+    });
+    realtimeHub.broadcastAdmin('withdrawal_updated', { withdrawal: updated });
+
     res.json({ withdrawal: updated });
   });
 
   router.post('/withdrawals/:id/reject', adminOnly, (req, res) => {
     const wdId = String(req.params.id);
-    const reason =
-      String(req.body?.reason ?? '').trim() ||
-      'Rejected by risk compliance team';
+    const reason = String(req.body?.reason ?? '').trim();
+    if (reason.length < 3) {
+      res.status(400).json({ error: 'Rejection reason is required' });
+      return;
+    }
+
     const wd = db
       .prepare('SELECT * FROM withdrawals WHERE id = ?')
-      .get(wdId) as WithdrawalRow | undefined;
+      .get(wdId) as unknown as WithdrawalRow | undefined;
 
     if (!wd) {
       res.status(404).json({ error: 'Withdrawal not found' });
@@ -173,6 +235,14 @@ export function createAdminRouter(
     const updated = db
       .prepare('SELECT * FROM withdrawals WHERE id = ?')
       .get(wd.id);
+    const user = sanitizeUser(getUserById(db, wd.user_id)!);
+
+    realtimeHub.broadcastUser(wd.user_id, 'withdrawal_updated', {
+      withdrawal: updated,
+      user,
+    });
+    realtimeHub.broadcastAdmin('withdrawal_updated', { withdrawal: updated });
+
     res.json({ withdrawal: updated, refundedAmount: wd.gross_amount });
   });
 
@@ -206,6 +276,8 @@ export function createAdminRouter(
     };
 
     setPlatformRates(db, nextRates);
+    realtimeHub.broadcastAllUsers('rates_updated', { rates: nextRates });
+    realtimeHub.broadcastAdmin('rates_updated', { rates: nextRates });
     res.json({ rates: nextRates });
   });
 
@@ -219,8 +291,10 @@ export function createAdminRouter(
       res.status(404).json({ error: 'User not found' });
       return;
     }
-    const updated = getUserById(db, userId)!;
-    res.json({ user: sanitizeUser(updated) });
+    const updated = sanitizeUser(getUserById(db, userId)!);
+    realtimeHub.broadcastUser(userId, 'kyc_updated', { user: updated });
+    realtimeHub.broadcastAdmin('user_updated', { user: updated });
+    res.json({ user: updated });
   });
 
   router.post('/users/:userId/freeze', adminOnly, (req, res) => {
@@ -233,8 +307,10 @@ export function createAdminRouter(
       res.status(404).json({ error: 'User not found' });
       return;
     }
-    const updated = getUserById(db, userId)!;
-    res.json({ user: sanitizeUser(updated) });
+    const updated = sanitizeUser(getUserById(db, userId)!);
+    realtimeHub.broadcastUser(userId, 'account_status_updated', { user: updated });
+    realtimeHub.broadcastAdmin('user_updated', { user: updated });
+    res.json({ user: updated });
   });
 
   router.post('/fraud/:alertId/resolve', adminOnly, (req, res) => {
@@ -246,6 +322,7 @@ export function createAdminRouter(
       res.status(404).json({ error: 'Fraud alert not found' });
       return;
     }
+    realtimeHub.broadcastAdmin('fraud_resolved', { alertId });
     res.json({ ok: true });
   });
 

@@ -58,7 +58,7 @@ fun EarnPlusScreen(
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val user = uiState.appState.user
+    val user = uiState.user
     val tier = user.vipTier
     val nextGb = tier.nextTierGb
     val tierProgress = if (nextGb != null) {
@@ -72,7 +72,6 @@ fun EarnPlusScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // VIP Multiplier Card
         item {
             VaultGlassCard(
                 borderColor = VaultColors.Violet.copy(alpha = 0.5f),
@@ -100,9 +99,9 @@ fun EarnPlusScreen(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = if (nextGb != null) {
-                        "Sell ${"%.1f".format((nextGb - user.totalGbSold).coerceAtLeast(0.0))} GB more to unlock next tier"
+                        "Sell ${"%.2f".format((nextGb - user.totalGbSold).coerceAtLeast(0.0))} GB more to unlock next tier"
                     } else {
-                        "Maximum Diamond 2.0x rate & ₹1,00,000/day limit unlocked"
+                        "Maximum Diamond 2.0x rate unlocked"
                     },
                     color = VaultColors.Cyan,
                     fontSize = 12.sp
@@ -118,10 +117,7 @@ fun EarnPlusScreen(
                     trackColor = VaultColors.SurfaceDark
                 )
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     VipTier.entries.forEach { t ->
                         val active = t == tier
                         Surface(
@@ -133,17 +129,8 @@ fun EarnPlusScreen(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(
-                                    t.title,
-                                    color = if (active) VaultColors.TextPrimary else VaultColors.TextSecondary,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    "${t.multiplier}x",
-                                    color = VaultColors.Emerald,
-                                    fontSize = 10.sp
-                                )
+                                Text(t.title, color = if (active) VaultColors.TextPrimary else VaultColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("${t.multiplier}x", color = VaultColors.Emerald, fontSize = 10.sp)
                             }
                         }
                     }
@@ -151,28 +138,21 @@ fun EarnPlusScreen(
             }
         }
 
-        // Daily Streak Bonus
         item {
             VaultGlassCard(borderColor = VaultColors.Amber.copy(alpha = 0.45f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(VaultColors.Amber.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = VaultColors.Amber)
-                        }
-                        Column {
-                            Text("Daily Check-in Streak", color = VaultColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text("${user.streakDays} Days Active • Earn up to ₹50/day", color = VaultColors.TextSecondary, fontSize = 12.sp)
-                        }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(VaultColors.Amber.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = VaultColors.Amber)
+                    }
+                    Column {
+                        Text("Daily Activity Streak", color = VaultColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("${user.streakDays} Days Active • Earn streak XP", color = VaultColors.TextSecondary, fontSize = 12.sp)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -182,19 +162,18 @@ fun EarnPlusScreen(
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = VaultColors.Amber, contentColor = VaultColors.ObsidianBg)
                 ) {
-                    Text("Claim Today's Streak Reward", fontWeight = FontWeight.ExtraBold)
+                    Text("Daily Check-In", fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
 
-        // Referral Tree & Share Hub
         item {
             VaultGlassCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = VaultColors.Emerald)
                     SectionTitle(
-                        title = "Refer & Earn ${uiState.appState.rates.referralPercent.toInt()}% Lifetime",
-                        subtitle = "Earn ₹50 instant + lifetime share of friends' data sales"
+                        title = "Refer & Earn ${uiState.rates.referralPercent.toInt()}% Lifetime",
+                        subtitle = "Live share of referrals' real bandwidth sales"
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -211,7 +190,7 @@ fun EarnPlusScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = user.referralCode,
+                            text = user.referralCode.ifBlank { "—" },
                             color = VaultColors.Emerald,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -222,7 +201,7 @@ fun EarnPlusScreen(
                                 onClick = {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(ClipData.newPlainText("Referral Code", user.referralCode))
-                                    onShowToast("Referral code copied: ${user.referralCode}")
+                                    onShowToast("Copied: ${user.referralCode}")
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
@@ -237,7 +216,7 @@ fun EarnPlusScreen(
                                         type = "text/plain"
                                         putExtra(
                                             Intent.EXTRA_TEXT,
-                                            "Sell unused internet & withdraw via UPI/Bank on DataVault Pro! Use code ${user.referralCode} for ₹50 bonus."
+                                            "Join DataVault Pro using referral code ${user.referralCode}!"
                                         )
                                     }
                                     context.startActivity(Intent.createChooser(intent, "Invite Friends"))
@@ -255,75 +234,67 @@ fun EarnPlusScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                uiState.appState.referrals.forEach { ref ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(ref.name, color = VaultColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            Text("${ref.joinedLabel} • ${ref.totalGbSold} GB shared", color = VaultColors.TextSecondary, fontSize = 11.sp)
+                if (uiState.referrals.isEmpty()) {
+                    Text("No referrals joined with your code yet.", color = VaultColors.TextSecondary, fontSize = 12.sp)
+                } else {
+                    uiState.referrals.forEach { ref ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(ref.name, color = VaultColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text("${"%.2f".format(ref.totalGbSold)} GB shared", color = VaultColors.TextSecondary, fontSize = 11.sp)
+                            }
+                            Text("₹${"%.2f".format(ref.totalEarnedInr)} earned", color = VaultColors.Emerald, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
-                        Text(
-                            text = "+₹${"%.0f".format(ref.commissionEarnedInr)}",
-                            color = VaultColors.Emerald,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
                     }
                 }
             }
         }
 
-        // Leaderboard
         item {
             VaultGlassCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = VaultColors.Amber)
-                    SectionTitle(title = "Top India Data Sellers", subtitle = "Monthly volume & payout leaderboard")
+                    SectionTitle("Live Seller Leaderboard", "Real registered sellers ranked by GB sold")
                 }
                 Spacer(Modifier.height(10.dp))
-                uiState.appState.leaderboard.forEachIndexed { idx, entry ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (entry.isCurrentUser) VaultColors.Emerald.copy(alpha = 0.12f) else VaultColors.SurfaceElevated,
-                        border = if (entry.isCurrentUser) BorderStroke(1.dp, VaultColors.Emerald.copy(alpha = 0.5f)) else null
-                    ) {
-                        Row(
+                if (uiState.leaderboard.isEmpty()) {
+                    Text("Leaderboard populates as sellers record bandwidth.", color = VaultColors.TextSecondary, fontSize = 12.sp)
+                } else {
+                    uiState.leaderboard.forEachIndexed { idx, entry ->
+                        Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(vertical = 4.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (entry.isCurrentUser) VaultColors.Emerald.copy(alpha = 0.12f) else VaultColors.SurfaceElevated,
+                            border = if (entry.isCurrentUser) BorderStroke(1.dp, VaultColors.Emerald.copy(alpha = 0.5f)) else null
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = "#${idx + 1}",
-                                    color = if (idx == 0) VaultColors.Amber else VaultColors.Cyan,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 14.sp
-                                )
-                                Column {
-                                    Text(
-                                        text = if (entry.isCurrentUser) "${entry.name} (You)" else entry.name,
-                                        color = VaultColors.TextPrimary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp
-                                    )
-                                    Text("${entry.totalGbSold} GB • ${entry.streakDays}d streak", color = VaultColors.TextSecondary, fontSize = 11.sp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("#${idx + 1}", color = if (idx == 0) VaultColors.Amber else VaultColors.Cyan, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                    Column {
+                                        Text(
+                                            text = if (entry.isCurrentUser) "${entry.name} (You)" else entry.name,
+                                            color = VaultColors.TextPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp
+                                        )
+                                        Text("${"%.2f".format(entry.totalGbSold)} GB • ${entry.streakDays}d streak", color = VaultColors.TextSecondary, fontSize = 11.sp)
+                                    }
                                 }
+                                Text("₹${"%.2f".format(entry.totalEarnedInr)}", color = VaultColors.Emerald, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
-                            Text(
-                                text = "₹${entry.totalEarnedInr.toInt()}",
-                                color = VaultColors.Emerald,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
                         }
                     }
                 }

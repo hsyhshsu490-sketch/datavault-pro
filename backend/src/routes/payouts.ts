@@ -2,8 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { Router } from 'express';
 import { AppConfig } from '../config.js';
 import { getPlatformRates } from '../db.js';
-import { lookupIfsc } from '../services/ifscService.js';
+import { FetchLike, lookupIfsc } from '../services/ifscService.js';
 import { PayoutGatewayService } from '../services/payoutGateway.js';
+import { realtimeHub } from '../services/realtime.js';
 import {
   calculateWithdrawalBreakdown,
   detectUpiProvider,
@@ -18,7 +19,12 @@ import {
   maskAccountNumber,
   verifySecret,
 } from '../utils/security.js';
-import { AuthedRequest, getUserById, requireAuth, sanitizeUser } from './helpers.js';
+import {
+  AuthedRequest,
+  getUserById,
+  requireAuth,
+  sanitizeUser,
+} from './helpers.js';
 
 interface PayoutMethodRow {
   id: string;
@@ -41,6 +47,7 @@ interface PayoutMethodRow {
 export function createPayoutsRouter(
   db: DatabaseSync,
   config: AppConfig,
+  fetchFn: FetchLike = fetch,
 ): Router {
   const router = Router();
   const auth = requireAuth(db);
@@ -57,40 +64,36 @@ export function createPayoutsRouter(
     }
 
     const provider = detectUpiProvider(vpa);
-    const localNamePart = vpa
-      .split('@')[0]
-      .replace(/[._-]+/g, ' ')
-      .replace(/\d+/g, '')
-      .trim()
-      .toUpperCase();
-    const resolvedName =
-      localNamePart.length >= 3
-        ? localNamePart
-        : req.user!.name.toUpperCase();
-
     res.json({
       valid: true,
       upiVpa: vpa,
-      beneficiaryName: resolvedName,
       providerApp: provider.providerApp,
       sponsorBank: provider.sponsorBank,
+      verificationSource: 'syntax_and_npci_handle',
     });
   });
 
   router.get('/ifsc/:code', auth, async (req, res) => {
     const code = String(req.params.code ?? '').trim().toUpperCase();
-    if (!isValidIfsc(code)) {
+    const result = await lookupIfsc(code, fetchFn);
+
+    if (result.status === 'ok') {
+      res.json(result.data);
+      return;
+    }
+    if (result.status === 'invalid') {
       res.status(400).json({
         error: 'Invalid 11-character IFSC code (e.g. HDFC0000240)',
       });
       return;
     }
-    const details = await lookupIfsc(code);
-    if (!details) {
-      res.status(404).json({ error: 'IFSC code not found' });
+    if (result.status === 'not_found') {
+      res.status(404).json({ error: 'IFSC code not found in RBI/NPCI directory' });
       return;
     }
-    res.json(details);
+    res.status(503).json({
+      error: 'Live IFSC directory temporarily unreachable; try again shortly',
+    });
   });
 
   router.get('/methods', auth, (req: AuthedRequest, res) => {
@@ -117,11 +120,15 @@ export function createPayoutsRouter(
     if (type === 'UPI') {
       const upiVpa = String(req.body?.upiVpa ?? '').trim().toLowerCase();
       const holderName = String(
-        req.body?.accountHolderName ?? user.name,
+        req.body?.accountHolderName ?? '',
       ).trim().toUpperCase();
 
       if (!isValidUpiVpa(upiVpa)) {
         res.status(400).json({ error: 'Invalid UPI ID (VPA)' });
+        return;
+      }
+      if (holderName.length < 3) {
+        res.status(400).json({ error: 'Account holder name is required' });
         return;
       }
 
@@ -161,7 +168,7 @@ export function createPayoutsRouter(
         '',
       );
       const confirmAccountNumber = String(
-        req.body?.confirmAccountNumber ?? accountNumber,
+        req.body?.confirmAccountNumber ?? '',
       ).replace(/\s+/g, '');
       const ifscCode = String(req.body?.ifscCode ?? '').trim().toUpperCase();
 
@@ -184,9 +191,19 @@ export function createPayoutsRouter(
         return;
       }
 
-      const bankInfo = await lookupIfsc(ifscCode);
-      const bankName = bankInfo?.bank ?? 'Indian Bank';
-      const branchName = bankInfo?.branch ?? 'Main Branch';
+      const ifscLookup = await lookupIfsc(ifscCode, fetchFn);
+      if (ifscLookup.status !== 'ok') {
+        res.status(ifscLookup.status === 'not_found' ? 404 : 503).json({
+          error:
+            ifscLookup.status === 'not_found'
+              ? 'IFSC code not found in RBI/NPCI directory'
+              : 'Unable to verify IFSC live right now',
+        });
+        return;
+      }
+
+      const bankName = ifscLookup.data.bank;
+      const branchName = `${ifscLookup.data.branch}, ${ifscLookup.data.city}`;
       const label =
         String(req.body?.label ?? '').trim() ||
         `${bankName} ••••${accountNumber.slice(-4)}`;
@@ -294,7 +311,7 @@ export function createPayoutsRouter(
 
     const method = db
       .prepare('SELECT * FROM payout_methods WHERE id = ? AND user_id = ?')
-      .get(methodId, user.id) as PayoutMethodRow | undefined;
+      .get(methodId, user.id) as unknown as PayoutMethodRow | undefined;
 
     if (!method) {
       res.status(404).json({ error: 'Selected payout method not found' });
@@ -354,23 +371,21 @@ export function createPayoutsRouter(
       return;
     }
 
-    // Risk scoring
     const riskFlags: string[] = [];
-    let riskScore = 8;
+    let riskScore = 0;
     if (user.kyc_status !== 'verified') {
       riskFlags.push('KYC_NOT_VERIFIED');
-      riskScore += 28;
+      riskScore += 30;
     }
     if (amount >= 1500) {
       riskFlags.push('HIGH_VALUE_PAYOUT');
-      riskScore += 24;
+      riskScore += 25;
     }
     if (user.trust_score < 85) {
       riskFlags.push('LOW_TRUST_SCORE');
       riskScore += 20;
     }
 
-    const requiresManualReview = riskScore >= 30;
     const withdrawalId = generateToken('wd');
     const now = new Date().toISOString();
 
@@ -383,7 +398,6 @@ export function createPayoutsRouter(
         ? `${method.upi_app ?? 'UPI'} • ${method.account_holder_name}`
         : `${method.ifsc_code ?? ''} • ${method.branch_name ?? ''}`;
 
-    // Atomic balance deduction first
     db.exec('BEGIN IMMEDIATE');
     try {
       const freshUser = db
@@ -416,7 +430,7 @@ export function createPayoutsRouter(
           gross_amount, platform_fee, tds_amount, net_amount, status,
           gateway_provider, gateway_payout_id, utr_number, risk_score, risk_flags,
           rejection_reason, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', 'pending', 'pending', NULL, ?, ?, NULL, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'pending', NULL, ?, ?, NULL, ?, ?)`,
       ).run(
         withdrawalId,
         user.id,
@@ -440,7 +454,6 @@ export function createPayoutsRouter(
       throw err;
     }
 
-    // Dispatch to payout gateway outside write transaction; refund if gateway errors
     try {
       const gwResult = await gateway.initiatePayout({
         withdrawalId,
@@ -450,7 +463,6 @@ export function createPayoutsRouter(
         upiVpa: method.upi_vpa,
         accountNumber: method.account_number_raw,
         ifscCode: method.ifsc_code,
-        requiresManualReview,
       });
 
       db.prepare(
@@ -466,7 +478,6 @@ export function createPayoutsRouter(
         withdrawalId,
       );
     } catch (gwErr) {
-      // Automatic rollback refund on gateway failure
       db.exec('BEGIN IMMEDIATE');
       db.prepare(
         `UPDATE users
@@ -499,11 +510,17 @@ export function createPayoutsRouter(
     const withdrawal = db
       .prepare('SELECT * FROM withdrawals WHERE id = ?')
       .get(withdrawalId);
-    const updatedUser = getUserById(db, user.id)!;
+    const updatedUser = sanitizeUser(getUserById(db, user.id)!);
+
+    realtimeHub.broadcastUser(user.id, 'withdrawal_updated', {
+      withdrawal,
+      user: updatedUser,
+    });
+    realtimeHub.broadcastAdmin('withdrawal_created', { withdrawal });
 
     res.status(201).json({
       withdrawal,
-      user: sanitizeUser(updatedUser),
+      user: updatedUser,
     });
   });
 

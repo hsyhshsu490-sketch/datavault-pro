@@ -82,16 +82,22 @@ export function getUserById(
 
 export function getAllRegularUsers(db: DatabaseSync): UserRow[] {
   return db
-    .prepare("SELECT * FROM users WHERE role = 'user' ORDER BY total_gb_sold DESC")
+    .prepare("SELECT * FROM users WHERE role = 'user' ORDER BY created_at DESC")
     .all() as unknown as UserRow[];
+}
+
+export function extractBearerOrQueryToken(req: Request): string {
+  const authHeader = req.headers.authorization ?? '';
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  const qToken = req.query.token;
+  return typeof qToken === 'string' ? qToken.trim() : '';
 }
 
 export function requireAuth(db: DatabaseSync) {
   return (req: AuthedRequest, res: Response, next: NextFunction): void => {
-    const authHeader = req.headers.authorization ?? '';
-    const token = authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7).trim()
-      : '';
+    const token = extractBearerOrQueryToken(req);
     if (!token) {
       res.status(401).json({ error: 'Authentication token required' });
       return;
@@ -103,7 +109,7 @@ export function requireAuth(db: DatabaseSync) {
          JOIN users u ON u.id = s.user_id
          WHERE s.token = ?`,
       )
-      .get(token) as UserRow | undefined;
+      .get(token) as unknown as UserRow | undefined;
 
     if (!row) {
       res.status(401).json({ error: 'Invalid or expired session token' });
@@ -123,25 +129,17 @@ export function requireAdmin(db: DatabaseSync, config: AppConfig) {
       return;
     }
 
-    const authHeader = req.headers.authorization ?? '';
-    const token = authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7).trim()
-      : '';
+    const token = extractBearerOrQueryToken(req);
     if (token) {
-      const row = db
-        .prepare(
-          `SELECT u.* FROM sessions s
-           JOIN users u ON u.id = s.user_id
-           WHERE s.token = ?`,
-        )
-        .get(token) as UserRow | undefined;
-      if (row && row.role === 'admin') {
-        req.user = row;
+      const adminSess = db
+        .prepare('SELECT token FROM admin_sessions WHERE token = ?')
+        .get(token);
+      if (adminSess) {
         next();
         return;
       }
     }
 
-    res.status(403).json({ error: 'Admin access required' });
+    res.status(403).json({ error: 'Admin authentication required' });
   };
 }

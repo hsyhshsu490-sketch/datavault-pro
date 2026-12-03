@@ -1,6 +1,5 @@
 package com.datavault.pro.data
 
-import com.datavault.pro.model.IfscLookupResult
 import com.datavault.pro.model.KycStatus
 import com.datavault.pro.model.NetworkMode
 import com.datavault.pro.model.PayoutRail
@@ -28,12 +27,6 @@ object FinancialEngine {
 
     fun isValidAadhaar(aadhaar: String): Boolean =
         AADHAAR_REGEX.matches(aadhaar.replace(" ", "").trim())
-
-    fun maskAccountNumber(accountNumber: String): String {
-        val cleaned = accountNumber.replace(" ", "")
-        if (cleaned.length <= 4) return cleaned
-        return "••••${cleaned.takeLast(4)}"
-    }
 
     fun calculateEffectiveRate(
         networkMode: NetworkMode,
@@ -113,7 +106,7 @@ object FinancialEngine {
         )
     }
 
-    fun verifyUpiLocal(vpaRaw: String, fallbackName: String): UpiVerifyResult? {
+    fun detectUpiHandle(vpaRaw: String): UpiVerifyResult? {
         val vpa = vpaRaw.trim().lowercase()
         if (!isValidUpiVpa(vpa)) return null
         val handle = vpa.substringAfter("@")
@@ -128,96 +121,14 @@ object FinancialEngine {
             "paytm", "ptsbi", "ptyes" -> "Paytm UPI" to "Paytm Partner Bank"
             "sbi" -> "BHIM SBI Pay" to "State Bank of India"
             "apl" -> "Amazon Pay" to "Axis Bank"
-            else -> "NPCI UPI" to "${handle.uppercase()} Bank"
+            else -> "NPCI UPI Network" to "${handle.uppercase()} Partner Bank"
         }
-        val localPart = vpa.substringBefore("@")
-            .replace(Regex("[._-]+"), " ")
-            .replace(Regex("\\d+"), "")
-            .trim()
-            .uppercase()
-        val holder = if (localPart.length >= 3) localPart else fallbackName.uppercase()
         return UpiVerifyResult(
             valid = true,
             upiVpa = vpa,
-            beneficiaryName = holder,
             providerApp = app,
-            sponsorBank = bank
+            sponsorBank = bank,
+            verificationSource = "syntax_and_npci_handle"
         )
-    }
-}
-
-object IndianBanksDirectory {
-    private val prefixMap = mapOf(
-        "SBIN" to Triple("State Bank of India", "Mumbai", "Maharashtra"),
-        "HDFC" to Triple("HDFC Bank", "New Delhi", "Delhi"),
-        "ICIC" to Triple("ICICI Bank", "Mumbai", "Maharashtra"),
-        "UTIB" to Triple("Axis Bank", "Bengaluru", "Karnataka"),
-        "KKBK" to Triple("Kotak Mahindra Bank", "Mumbai", "Maharashtra"),
-        "PUNB" to Triple("Punjab National Bank", "New Delhi", "Delhi"),
-        "BARB" to Triple("Bank of Baroda", "Vadodara", "Gujarat"),
-        "CNRB" to Triple("Canara Bank", "Bengaluru", "Karnataka"),
-        "UBIN" to Triple("Union Bank of India", "Mumbai", "Maharashtra"),
-        "IDFB" to Triple("IDFC First Bank", "Mumbai", "Maharashtra"),
-        "YESB" to Triple("Yes Bank", "Mumbai", "Maharashtra"),
-        "INDB" to Triple("IndusInd Bank", "Pune", "Maharashtra"),
-        "FDRL" to Triple("Federal Bank", "Kochi", "Kerala"),
-        "AIRP" to Triple("Airtel Payments Bank", "Gurugram", "Haryana"),
-        "PYTM" to Triple("Paytm Payments Bank", "Noida", "Uttar Pradesh")
-    )
-
-    private val exactBranches = mapOf(
-        "HDFC0000240" to IfscLookupResult(
-            ifsc = "HDFC0000240",
-            bank = "HDFC Bank",
-            branch = "Connaught Place, New Delhi",
-            city = "New Delhi",
-            state = "Delhi"
-        ),
-        "SBIN0000691" to IfscLookupResult(
-            ifsc = "SBIN0000691",
-            bank = "State Bank of India",
-            branch = "New Delhi Main Branch",
-            city = "New Delhi",
-            state = "Delhi"
-        ),
-        "ICIC0000004" to IfscLookupResult(
-            ifsc = "ICIC0000004",
-            bank = "ICICI Bank",
-            branch = "Nariman Point, Mumbai",
-            city = "Mumbai",
-            state = "Maharashtra"
-        ),
-        "UTIB0000009" to IfscLookupResult(
-            ifsc = "UTIB0000009",
-            bank = "Axis Bank",
-            branch = "Bengaluru Main Branch",
-            city = "Bengaluru",
-            state = "Karnataka"
-        )
-    )
-
-    fun lookupOffline(rawIfsc: String): IfscLookupResult? {
-        val code = rawIfsc.trim().uppercase()
-        if (!FinancialEngine.isValidIfsc(code)) return null
-        exactBranches[code]?.let { return it }
-        val prefix = code.take(4)
-        val meta = prefixMap[prefix]
-        return if (meta != null) {
-            IfscLookupResult(
-                ifsc = code,
-                bank = meta.first,
-                branch = "${meta.second} Branch (${code.takeLast(6)})",
-                city = meta.second,
-                state = meta.third
-            )
-        } else {
-            IfscLookupResult(
-                ifsc = code,
-                bank = "$prefix Commercial Bank",
-                branch = "Branch Code ${code.takeLast(6)}",
-                city = "Mumbai",
-                state = "Maharashtra"
-            )
-        }
     }
 }
